@@ -38,8 +38,7 @@ static void gpio_led_blink_work(struct work_struct *work)
 
 		gpiod_set_value_cansleep(data->gpio, data->led_on);
 
-		schedule_delayed_work(&data->blink_work,
-							  secs_to_jiffies(data->interval));
+		schedule_delayed_work(&data->blink_work, secs_to_jiffies(data->interval));
 	}
 
 	mutex_unlock(&data->lock);
@@ -74,8 +73,7 @@ static ssize_t toggle_store(struct device *dev, struct device_attribute *attr,
 
 		if (data->interval > 0)
 		{
-			schedule_delayed_work(&data->blink_work,
-								  secs_to_jiffies(data->interval));
+			schedule_delayed_work(&data->blink_work, secs_to_jiffies(data->interval));
 		}
 	}
 	else if (state == 0)
@@ -120,8 +118,7 @@ static ssize_t interval_store(struct device *dev, struct device_attribute *attr,
 
 		if (interval > 0)
 		{
-			schedule_delayed_work(&data->blink_work,
-								  secs_to_jiffies(interval));
+			schedule_delayed_work(&data->blink_work, secs_to_jiffies(interval));
 		}
 	}
 
