@@ -14,6 +14,7 @@ struct gpio_led_data
 	struct gpio_desc *gpio;
 
 	struct delayed_work blink_work;
+
 	struct mutex lock;
 	struct mutex control_lock;
 
@@ -34,20 +35,28 @@ static void gpio_led_blink_work(struct work_struct *work)
 	if (data->enabled && data->interval > 0)
 	{
 		data->led_on = !data->led_on;
+
 		gpiod_set_value_cansleep(data->gpio, data->led_on);
-		schedule_delayed_work(&data->blink_work, secs_to_jiffies(data->interval));
+
+		schedule_delayed_work(&data->blink_work,
+							  secs_to_jiffies(data->interval));
 	}
 
 	mutex_unlock(&data->lock);
 }
 
-static ssize_t on_store(struct device *dev, struct device_attribute *attr,
-						const char *buf, size_t count)
+static ssize_t toggle_store(struct device *dev, struct device_attribute *attr,
+							const char *buf, size_t count)
 {
-
 	struct gpio_led_data *data = dev_get_drvdata(dev);
 
-	if (!sysfs_streq(buf, "1"))
+	unsigned int state;
+	int ret = kstrtouint(buf, 10, &state);
+
+	if (ret)
+		return ret;
+
+	if (state != 1 && state != 0)
 		return -EINVAL;
 
 	mutex_lock(&data->control_lock);
@@ -56,40 +65,26 @@ static ssize_t on_store(struct device *dev, struct device_attribute *attr,
 
 	mutex_lock(&data->lock);
 
-	data->enabled = true;
-	data->led_on = true;
-
-	gpiod_set_value_cansleep(data->gpio, 1);
-
-	if (data->interval > 0)
+	if (state == 1)
 	{
-		schedule_delayed_work(&data->blink_work, secs_to_jiffies(data->interval));
+		data->enabled = true;
+		data->led_on = true;
+
+		gpiod_set_value_cansleep(data->gpio, data->led_on);
+
+		if (data->interval > 0)
+		{
+			schedule_delayed_work(&data->blink_work,
+								  secs_to_jiffies(data->interval));
+		}
 	}
+	else if (state == 0)
+	{
+		data->enabled = false;
+		data->led_on = false;
 
-	mutex_unlock(&data->lock);
-	mutex_unlock(&data->control_lock);
-
-	return count;
-}
-
-static ssize_t off_store(struct device *dev, struct device_attribute *attr,
-						 const char *buf, size_t count)
-{
-	struct gpio_led_data *data = dev_get_drvdata(dev);
-
-	if (!sysfs_streq(buf, "1"))
-		return -EINVAL;
-
-	mutex_lock(&data->control_lock);
-
-	cancel_delayed_work_sync(&data->blink_work);
-
-	mutex_lock(&data->lock);
-
-	data->enabled = false;
-	data->led_on = false;
-
-	gpiod_set_value_cansleep(data->gpio, 0);
+		gpiod_set_value_cansleep(data->gpio, data->led_on);
+	}
 
 	mutex_unlock(&data->lock);
 	mutex_unlock(&data->control_lock);
@@ -119,14 +114,14 @@ static ssize_t interval_store(struct device *dev, struct device_attribute *attr,
 
 	if (data->enabled)
 	{
-
 		data->led_on = true;
 
-		gpiod_set_value_cansleep(data->gpio, 1);
+		gpiod_set_value_cansleep(data->gpio, data->led_on);
 
 		if (interval > 0)
 		{
-			schedule_delayed_work(&data->blink_work, secs_to_jiffies(interval));
+			schedule_delayed_work(&data->blink_work,
+								  secs_to_jiffies(interval));
 		}
 	}
 
@@ -136,13 +131,11 @@ static ssize_t interval_store(struct device *dev, struct device_attribute *attr,
 	return count;
 }
 
-static DEVICE_ATTR_WO(on);
-static DEVICE_ATTR_WO(off);
+static DEVICE_ATTR_WO(toggle);
 static DEVICE_ATTR_WO(interval);
 
 static struct attribute *gpio_led_attrs[] = {
-	&dev_attr_on.attr,
-	&dev_attr_off.attr,
+	&dev_attr_toggle.attr,
 	&dev_attr_interval.attr,
 	NULL,
 
@@ -154,10 +147,10 @@ static const struct attribute_group gpio_led_attr_group = {
 
 static int gpio_led_probe(struct platform_device *pdev)
 {
-	// Pointer to driver data
 	struct gpio_led_data *data;
 	int ret;
 
+	// Log initial message
 	dev_info(&pdev->dev, "GPIO LED probe started\n");
 
 	data = devm_kzalloc(&pdev->dev, sizeof(*data), GFP_KERNEL);
@@ -165,18 +158,16 @@ static int gpio_led_probe(struct platform_device *pdev)
 	if (!data)
 		return -ENOMEM;
 
-	// Get GPIO descriptor
 	data->gpio = devm_gpiod_get(&pdev->dev, NULL, GPIOD_OUT_LOW);
 
 	if (IS_ERR(data->gpio))
-	{							   // IS_ERR check whether returned pointer represents and error
-		ret = PTR_ERR(data->gpio); // PTR_ERR extracts the error code
+	{
+		ret = PTR_ERR(data->gpio);
 		dev_err(&pdev->dev, "Failed to get GPIO: %d\n", ret);
 		return ret;
 	}
 
 	mutex_init(&data->lock);
-
 	mutex_init(&data->control_lock);
 
 	INIT_DELAYED_WORK(&data->blink_work, gpio_led_blink_work);
@@ -192,6 +183,8 @@ static int gpio_led_probe(struct platform_device *pdev)
 	if (ret)
 	{
 		dev_err(&pdev->dev, "Failed to create sysfs group\n");
+		mutex_destroy(&data->lock);
+		mutex_destroy(&data->control_lock);
 		return ret;
 	}
 
@@ -219,6 +212,8 @@ static void gpio_led_remove(struct platform_device *pdev)
 
 	mutex_unlock(&data->lock);
 	mutex_unlock(&data->control_lock);
+	mutex_destroy(&data->lock);
+	mutex_destroy(&data->control_lock);
 
 	dev_info(&pdev->dev, "GPIO LED removed\n");
 }
